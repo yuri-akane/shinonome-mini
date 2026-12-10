@@ -74,6 +74,10 @@ def prepare_game_start(player, opts, channel_to_lane):
     player.show_measure_lines = opts.show_measure_lines
     player.judgement_offset_ms = opts.judgement_offset_ms
     player.note_display_offset_ms = getattr(opts, 'note_display_offset_ms', 0)
+    playback_speed = getattr(opts, 'playback_speed', 1.0)
+    player.playback_speed = playback_speed
+    if getattr(player, 'audio', None) is not None:
+        player.audio.playback_speed = playback_speed
     player.channel_to_lane = channel_to_lane
 
     # Recompute keyboard-to-lane mapping based on scratch side and mode

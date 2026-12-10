@@ -1,5 +1,8 @@
 # 地雷ノーツ関連のヘルパー関数
 
+from helpers.sanitizer import safe_float
+
+
 def decode_mine_damage(obj: str) -> float:
     """BMS地雷ノーツのダメージ値をデコードする。
     obj: BMS base-36 の2文字文字列（例: "1A" → 46/2 = 23.0%）
@@ -15,12 +18,10 @@ def decode_mine_damage(obj: str) -> float:
 def decode_mine_damage_numeric(damage) -> float:
     """bmson mine_channels のダメージ値をデコードする。
     damage: bmson の damage フィールド（数値、既に%単位）
-    戻り値: ゲージ減少量（%）
+    戻り値: ゲージ減少量（%）。不正値・負数の場合は 0.5 にフォールバックする。
     """
-    try:
-        return float(damage)
-    except Exception:
-        return 0.0
+    val = safe_float(damage, min_val=0.0, default=0.5)
+    return 0.5 if val is None else val
 
 
 def is_mine_channel(channel: str) -> bool:

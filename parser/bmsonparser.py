@@ -4,17 +4,25 @@ import re
 
 from typing import Any, Optional
 from constants import get_channel_to_lane_map
-from helpers.sanitizer import is_binary_file, safe_float, safe_int
+from helpers.sanitizer import safe_float, safe_int
 from player.mine import is_mine_channel, decode_mine_damage, decode_mine_damage_numeric
 from parser.mode_detector import detect_mode_from_bmson
-from parser.util import get_event_priority, filter_duplicate_01_events, build_timeline, calculate_event_times, resolve_ln_partners
+from parser.util import (
+    MAX_CHART_FILE_SIZE,
+    build_timeline,
+    calculate_event_times,
+    filter_duplicate_01_events,
+    get_event_priority,
+    resolve_ln_partners,
+    validate_chart_file,
+)
 
 _MAX_MEASURES = 50_000        # 小節数の上限（メモリ枯渇 DoS 対策）
 _MAX_BEAT = _MAX_MEASURES * 4 # 許容する最大 beat (200,000 beat)
 _MAX_LINES = _MAX_MEASURES    # lines 配列の最大受け入れ件数
 
 # JSONファイルサイズの上限（デフォルト 20MB: 通常のbmsonは数MB以下）
-_MAX_JSON_FILE_SIZE = 20 * 1024 * 1024
+_MAX_JSON_FILE_SIZE = MAX_CHART_FILE_SIZE
 
 class BmsonParser:
     def __init__(self):
@@ -29,10 +37,12 @@ class BmsonParser:
     ) -> None:
         """bmson用の小節線追加処理"""
         if lines_data is not None:
+            if not isinstance(lines_data, list):
+                return
             # bmson specification: lines 配列が定義されている場合はその指定位置のみ使用
             # lines の最大件数を _MAX_LINES に制限し、有効な y のみ追加
             for idx, line in enumerate(lines_data[:_MAX_LINES]):
-                if "y" in line:
+                if isinstance(line, dict) and "y" in line:
                     y_val = safe_float(line["y"], min_val=0.0)
                     if y_val is not None:
                         beat = y_val / resolution
@@ -60,17 +70,7 @@ class BmsonParser:
 
     def parse(self, file_path: str, filter_duplicate_01: bool = True) -> dict:
         """bmsonファイルをパースして内部形式に変換する"""
-        if not os.path.exists(file_path):
-            raise FileNotFoundError(f"bmson file not found: {file_path}")
-
-        file_size = os.path.getsize(file_path)
-        if file_size > _MAX_JSON_FILE_SIZE:
-            raise ValueError(
-                f"bmson file too large ({file_size} bytes, limit is {_MAX_JSON_FILE_SIZE} bytes): {file_path}"
-            )
-
-        if is_binary_file(file_path):
-            raise ValueError(f"Binary file detected (contains NUL bytes): {file_path}")
+        validate_chart_file(file_path, max_size=_MAX_JSON_FILE_SIZE, label="bmson")
 
         try:
             with open(file_path, 'r', encoding='utf-8') as f:
@@ -85,32 +85,55 @@ class BmsonParser:
 
         # 抽出する基本情報
         info_data = data.get('info', {})
-        resolution = info_data.get('resolution', 480)
-        if not isinstance(resolution, (int, float)) or resolution <= 0:
-            resolution = 480
-        resolution = safe_int(resolution, min_val=1, default=480)
+        if not isinstance(info_data, dict):
+            info_data = {}
+        resolution = safe_int(info_data.get('resolution', 480), min_val=1, default=480)
 
         ext_is_pms = file_path.lower().endswith('.pms')
         raw_mode_hint = str(info_data.get('mode_hint', '')).lower().strip()
 
+        sound_channels_raw = data.get('sound_channels', [])
+        sound_channels = sound_channels_raw if isinstance(sound_channels_raw, list) else []
+        mine_channels_raw = data.get('mine_channels', [])
+        mine_channels_data = mine_channels_raw if isinstance(mine_channels_raw, list) else []
+
         used_x = set()
-        for channel in data.get('sound_channels', []):
-            for note in channel.get('notes', []):
+        for channel in sound_channels:
+            if not isinstance(channel, dict):
+                continue
+            notes = channel.get('notes', [])
+            if not isinstance(notes, list):
+                continue
+            for note in notes:
+                if not isinstance(note, dict):
+                    continue
                 x = note.get('x')
-                if x is not None:
+                if isinstance(x, (int, float, str)) and not isinstance(x, bool):
                     used_x.add(x)
-        for mine_ch in data.get('mine_channels', []):
-            for note in mine_ch.get('notes', []):
+        for mine_ch in mine_channels_data:
+            if not isinstance(mine_ch, dict):
+                continue
+            notes = mine_ch.get('notes', [])
+            if not isinstance(notes, list):
+                continue
+            for note in notes:
+                if not isinstance(note, dict):
+                    continue
                 x = note.get('x')
-                if x is not None:
+                if isinstance(x, (int, float, str)) and not isinstance(x, bool):
                     used_x.add(x)
 
         detected_mode = detect_mode_from_bmson(raw_mode_hint, used_x, ext_is_pms)
 
+        raw_bpm = info_data.get('init_bpm', info_data.get('bpm', 130.0))
+        init_bpm = safe_float(raw_bpm, default=130.0)
+        if init_bpm is None:
+            init_bpm = 130.0
+
         song_info = {
             'title': info_data.get('title', '___'),
             'artist': info_data.get('artist', '___'),
-            'bpm': info_data.get('init_bpm', info_data.get('bpm', 130.0)),
+            'bpm': init_bpm,
             'rank': info_data.get('judge_rank', 3),
             'total': info_data.get('total', None),
             'bpm_table': {},
@@ -123,7 +146,9 @@ class BmsonParser:
         }
 
         # Handle rank conversion if bmson judge_rank is specified in standard 100/etc scale
-        if isinstance(song_info['rank'], (int, float)) and song_info['rank'] >= 5:
+        jr_val = safe_float(song_info.get('rank'), default=3.0)
+        song_info['rank'] = jr_val if jr_val is not None else 3
+        if song_info['rank'] >= 5:
             jr = song_info['rank']
             if jr >= 120:
                 song_info['rank'] = 4  # VERY EASY
@@ -174,10 +199,11 @@ class BmsonParser:
         polyphony_table = {}
 
         # 音源とイベントの抽出
-        sound_channels = data.get('sound_channels', [])
         for channel in sound_channels:
+            if not isinstance(channel, dict):
+                continue
             name = channel.get('name', '')
-            if not name:
+            if not isinstance(name, str) or not name:
                 continue
             # Store in wav_table: map the file name to itself
             # We normalize backslashes to forward slashes
@@ -189,7 +215,11 @@ class BmsonParser:
             polyphony_table[name_norm] = safe_int(polyphony, min_val=1, default=1)
 
             notes = channel.get('notes', [])
+            if not isinstance(notes, list):
+                continue
             for note in notes:
+                if not isinstance(note, dict):
+                    continue
                 y = note.get('y', 0)
                 l = note.get('l', 0)
                 x = note.get('x', 0)
@@ -242,18 +272,23 @@ class BmsonParser:
                     })
 
         # mine_channels の抽出 (bmson 独自拡張: beatoraja 等で対応)
-        mine_channels_data = data.get('mine_channels', [])
         for mine_ch in mine_channels_data:
+            if not isinstance(mine_ch, dict):
+                continue
             name = mine_ch.get('name', '')
             # 爆発音ファイルがあれば wav_table に登録する
             explosion_sound = None
-            if name:
+            if isinstance(name, str) and name:
                 name_norm = name.replace('\\', '/')
                 wav_table[name_norm] = name_norm
                 explosion_sound = name_norm
 
             notes = mine_ch.get('notes', [])
+            if not isinstance(notes, list):
+                continue
             for note in notes:
+                if not isinstance(note, dict):
+                    continue
                 y = note.get('y', 0)
                 x = note.get('x', 0)
                 damage = note.get('damage', 0)
@@ -276,7 +311,10 @@ class BmsonParser:
                     })
 
         # Add BPM changes
-        for bpm_ev in data.get('bpm_events', []):
+        bpm_events_raw = data.get('bpm_events', [])
+        for bpm_ev in (bpm_events_raw if isinstance(bpm_events_raw, list) else []):
+            if not isinstance(bpm_ev, dict):
+                continue
             y = bpm_ev.get('y', 0)
             bpm_val = bpm_ev.get('bpm')
             y = safe_float(y, min_val=0.0)
@@ -292,7 +330,10 @@ class BmsonParser:
                     })
 
         # Add STOP events
-        for stop_ev in data.get('stop_events', []):
+        stop_events_raw = data.get('stop_events', [])
+        for stop_ev in (stop_events_raw if isinstance(stop_events_raw, list) else []):
+            if not isinstance(stop_ev, dict):
+                continue
             y = stop_ev.get('y', 0)
             duration = stop_ev.get('duration', 0)
             y = safe_float(y, min_val=0.0)
@@ -309,7 +350,10 @@ class BmsonParser:
                     })
 
         # Add SCROLL events
-        for scroll_ev in data.get('scroll_events', []):
+        scroll_events_raw = data.get('scroll_events', [])
+        for scroll_ev in (scroll_events_raw if isinstance(scroll_events_raw, list) else []):
+            if not isinstance(scroll_ev, dict):
+                continue
             y = scroll_ev.get('y', 0)
             y = safe_float(y, min_val=0.0)
             if y is not None:
@@ -340,13 +384,15 @@ class BmsonParser:
         resolve_ln_partners(events)
 
         # bmson の total は相対値（デフォルト = 100）。
-        # 未設定(None)のときのみデフォルト値 100.0 を補填する。
+        # 未設定(None)や不正値（NaN/Inf/非数値）のときはデフォルト値 100.0 にフォールバックする。
         # total = 0 は「ゲージ増加なし」を表す有効な値なので推定で上書きしない。
-        # total < 0 は仕様上「絶対値を取る」とされているが、100.0 にフォールバックする。
-        if not isinstance(song_info.get('total'), (int, float)):
-            song_info['total'] = 100.0  # bmson spec default
-        elif song_info['total'] < 0:
-            song_info['total'] = abs(song_info['total'])
+        # total < 0 は仕様上「絶対値を取る」。
+        total_val = safe_float(song_info.get('total'), default=100.0)
+        if total_val is None:
+            total_val = 100.0
+        elif total_val < 0:
+            total_val = abs(total_val)
+        song_info['total'] = total_val
 
         measures_multiplier = [1.0] * min(int(max_beat / 4.0) + 100, _MAX_MEASURES)
         timeline = build_timeline(song_info, events, measures_multiplier)

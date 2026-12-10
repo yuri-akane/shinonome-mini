@@ -70,8 +70,24 @@ class BaseRenderer:
 
     def get_draw_time(self, current_time: float, opts) -> float:
         """Calculate display/drawing time reflecting note_display_offset_ms."""
-        offset_sec = getattr(opts, 'note_display_offset_ms', 0) / 1000.0
+        speed = getattr(opts, 'playback_speed', 1.0)
+        self._playback_speed = speed
+        offset_sec = (getattr(opts, 'note_display_offset_ms', 0) / 1000.0) * speed
         return current_time - offset_sec
+
+    def is_key_active(self, player, lane_idx: int, current_time: float, duration: float = 0.12) -> bool:
+        """Return whether the key press flash for lane_idx is active (scaled by playback_speed)."""
+        if lane_idx >= len(player.key_pressed_time):
+            return False
+        speed = getattr(self, '_playback_speed', getattr(player, 'playback_speed', 1.0))
+        return (current_time - player.key_pressed_time[lane_idx]) < (duration * speed)
+
+    def is_judgement_visible(self, player, current_time: float, duration: float = 0.5) -> bool:
+        """Return whether the latest judgement text should still be displayed (scaled by playback_speed)."""
+        if not player.last_judgement:
+            return False
+        speed = getattr(self, '_playback_speed', getattr(player, 'playback_speed', 1.0))
+        return (current_time - player.judgement_time) < (duration * speed)
 
     def get_draw_start_index(self, events: list, draw_time: float, lookback_sec: float = 2.0) -> int:
         """Find the starting event index to iterate based on draw_time."""
@@ -96,17 +112,20 @@ class BaseRenderer:
         if event.get('state') == 2:
             return False
 
+        speed = getattr(self, '_playback_speed', 1.0)
+        flash_window = 0.08 * speed
+
         # Long note partner check
         if event.get('ln_state') == 'end':
             start_ev = event.get('ln_partner')
             if start_ev and start_ev.get('manual_hit') and event.get('state') == 1:
                 return False
             # Visible if end hasn't passed judgment line plus flash window
-            return (draw_time - event.get('time', 0.0)) < 0.08
+            return (draw_time - event.get('time', 0.0)) < flash_window
 
         # Standard notes: visible until passed judgment line plus flash duration
         target_time = event.get('time', 0.0)
-        return (draw_time - target_time) < 0.08
+        return (draw_time - target_time) < flash_window
 
     def get_gauge_display_info(self, player, opts) -> tuple[str, int]:
         """ゲージの表示ラベル名とcurses属性 (blink/standout) を返す。"""

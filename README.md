@@ -9,7 +9,7 @@ A minimal console BMS player written in Python. It runs in a terminal using `cur
 - Supports **AUTO PLAY / MIRROR / RANDOM / EASY / HARD** options
 - Simple configuration through `settings.toml`
 - No network connections, No output files
-- "SOLID" gauge option: init 60%, but more harder gauge
+- "SOLID" gauge option: init 60% with harder gauge
 
 ## Dependencies
 - Python 3.10+
@@ -48,7 +48,7 @@ python3 bmsfd.py
 ```
 - fd-like playlist (music selection).
 - key_up/k: move up, key_down/j: move down, enter: select dir or play bms, backspace: back to parent dir, esc: exit
-- "l": list all bms of subdir recursively. (this may take a long time）. toggle for default view.
+- "l": list all bms of subdir recursively. (this may take a long time). toggle for default view.
 - "F7": advanced mode (options not often used)
 - Configure settings.toml and set your bms folders to "allowed_roots".
 - independent of other modules.
@@ -199,7 +199,7 @@ Shinonome-Mini -- Minimal Console BMS Player
 
 ## SOLID GAUGE
 - init:60%, clear:80%, but more resistant to both increasing and decreasing.
-   - both 1/3 (at 70%), so it balances as normal gauge.
+   - Both rates are 1/3 at 70%, keeping the same balance as the normal gauge.
 - While the HARD gauge reduces the rate of decrease as it nears 0%, the SOLID gauge reduces the rate of increase as it nears 100%.
 - Increase Rate: {0%: 2/3, 50%: 1/2, 70%: 1/3, 80%: 1/4, 90%: 1/8, 95%: 1/16, 99%: 1/75} of
 normal gauge.
@@ -230,12 +230,12 @@ normal gauge.
 - score/file output
 - IR or network connection, downloader
 - ZZ mine, invisible notes, FREEZONE
-- specialized way of notes flow (acceleration, decceleration, reverse, unstable speed, etc)
-   - minus BPM and minus SCROLL may be done, but not be fully tested
-   - it is not compatible with other players with minus BPM.
+- specialized way of notes flow (acceleration, deceleration, reverse, unstable speed, etc)
+   - negative(minus) BPM and negative SCROLL are partially supported, though not fully tested.
+   - negative BPM behavior differs from other players.
 - minus value STOP
 - midi
-- mp3 may cause delay, same as other players.
+- mp3 playback is supported, but may cause audio delay (not recommended), same as other players.
 - preview
 - bmm, 774, n2s, gda, sm, osu and other formats
    - double scratch or foot pedal with each 16-17ch
@@ -245,20 +245,21 @@ normal gauge.
 - #WAVxx as absolute path or parent directory
 - #STP, #SPEED, #EXT, #SWITCH, %URL, %mail, #EXBPM, #BASEBPM, etc
 - 18keys, 24keys, 48keys, etc
-- bms that has 1000+ measures, bms that needs more 1+ day to play
-- half、skins
+- bms that has 1000+ measures, bms charts that take more than a day to play
+- half, skins
    - 5keys "half" against 7keys "separate". use "tiny" display option instead.
 - show SLOW/FAST
 - "white/green number"
 - constant/max/min hispeed
-- FREQ,PITCH,SPEED,etc... or Acceleration of playback itself (e.g., 1.5× speed playback)
+- FREQ,PITCH,SPEED,etc
+   - support playback speed at v1.94. (0.5× speed & -1 octave)
 - Folder division, random selection, course play, rank course
 
 ## to be continued...
 - Verify bms support that resources (wav, bmp) are divided into subfolders
 - Verify BPM alignment when using bmson (ensure no "-1" bpm offset).
-   - espacially, wav/mp3 over 1min (bmson)
-   - Verify as imporoved at ver1.79
+   - especially, wav/mp3 over 1min (bmson)
+   - Verify as improved at ver1.79
 - Check that bmson charts do not produce silent notes. (about bmson that doesnot cut WAVs.)
 - Check MixWaver Mode, notes at the edge of pane
 - do more tests, do more bms.
@@ -297,14 +298,17 @@ normal gauge.
 - 1.80 improve MixWaver Mode
 - 1.81 improve MixWaver Mode with gimmick bms (behavior changes if bpm>basebpm*100 or bpm>10000), improved usability of bmsfd.py(pgdn/pgup/home/end)
 - 1.81e debug soundonly mode
-- 1.81f debug MixWaver Mode (notes were not visible at the edge of pane）
+- 1.81f debug MixWaver Mode (notes were not visible at the edge of pane)
 - 1.82 minus BPM, --hispeed cmdline option
 - 1.83 add tips
-- 1.84 misc（gauge inc to be 1/2 at autoscratch, improve fadeout, do not stdout_stats() at auto option.）
-- 1.85 duplicate removal on 01ch(BGM) setting, debug MixWaver Mode (also removal duplicated notes at the edge of pane and possible duplicated notes at LN-end-head）and some refactoring
+- 1.84 misc (gauge inc to be 1/2 at autoscratch, improve fadeout, do not stdout_stats() at auto option.)
+- 1.85 duplicate removal on 01ch(BGM) setting, debug MixWaver Mode (also removal duplicated notes at the edge of pane and possible duplicated notes at LN-end-head)and some refactoring
 - 1.86 security update & refactor
 - 1.87 Empty hit POOR (optional; default:off)
 - 1.88 bmson support for non-extension(file) audio source definition, fixed mode-hint support, security update
 - 1.89 security update (check filesize and detect text/binary), limitation settings for max memory usage
 - 1.90 security update (check audio duration, Nan/inf value)
 - 1.91 debug MixWaver Mode(#SCROLL)
+- 1.92 remove dependency of bmsfd.py, revise README
+- 1.93 security update (check symlink, Nan/inf value), refactoring
+- 1.94 add playback speed settings

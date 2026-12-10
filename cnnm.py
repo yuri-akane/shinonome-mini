@@ -32,6 +32,32 @@ def safe_addstr(stdscr, y: int, x: int, text: str, attr=curses.A_NORMAL):
         pass
 
 
+def _load_sanitized_chart(player, raw_path, init_opts):
+    """Validate *raw_path* (traversal/binary checks) and load it into *player*."""
+    sanitized_path = sanitize_file_path(raw_path)
+    if not sanitized_path:
+        raise ValueError(f"Invalid or non-existent BMS file: {raw_path}")
+    if is_binary_file(sanitized_path):
+        raise ValueError(f"Binary file detected (contains NUL bytes): {sanitized_path}")
+    player.load_chart(
+        str(sanitized_path),
+        encoding=init_opts.bms_encoding,
+        filter_duplicate_01=init_opts.filter_duplicate_01,
+    )
+    return sanitized_path
+
+
+def _get_sanitized_song_meta(player) -> tuple[str, str]:
+    """Return sanitized (title, artist) strings for safe display."""
+    if not player.chart:
+        return '___', '___'
+    info = player.chart['info']
+    return (
+        sanitize_display_string(info.get('title', '___')),
+        sanitize_display_string(info.get('artist', '___')),
+    )
+
+
 def run_soundonly(args, preloaded_player=None, preloaded_ae=None):
     """--soundonly 時、またはメニューで NONE を選んだ時のエントリーポイント。
     curses なしで音声のみ再生する。
@@ -52,6 +78,7 @@ def run_soundonly(args, preloaded_player=None, preloaded_ae=None):
             ae._total_count = preloaded_ae._total_count
             ae.total_pcm_bytes = preloaded_ae.total_pcm_bytes
             ae._file_cache = preloaded_ae._file_cache
+            ae.playback_speed = preloaded_ae.playback_speed
         player.audio = ae  # player が新しい ae を使うよう差し替え
     else:
         # --- CLI --soundonly パス（従来通り） ---
@@ -60,27 +87,14 @@ def run_soundonly(args, preloaded_player=None, preloaded_ae=None):
             print('Example: python3 cnnm.py path/to/song.bms --soundonly')
             sys.exit(1)
 
-        sanitized_path = sanitize_file_path(args.bmsfile)
-        if not sanitized_path:
-            print(f'Error: Invalid or non-existent BMS file: {args.bmsfile}')
-            sys.exit(1)
-
-        if is_binary_file(sanitized_path):
-            print(f'Error: Binary file detected (contains NUL bytes): {sanitized_path}')
-            sys.exit(1)
-
         ae = AudioEngine()
         channel_to_lane = {}
         player = Player(ae, channel_to_lane)
 
         init_opts = load_options(args)
-        print(f'Loading chart: {sanitized_path}')
+        print(f'Loading chart: {args.bmsfile}')
         try:
-            player.load_chart(
-                str(sanitized_path),
-                encoding=init_opts.bms_encoding,
-                filter_duplicate_01=init_opts.filter_duplicate_01
-            )
+            _load_sanitized_chart(player, args.bmsfile, init_opts)
         except Exception as e:
             print(f'Error loading chart: {e}')
             ae.close()
@@ -96,8 +110,7 @@ def run_soundonly(args, preloaded_player=None, preloaded_ae=None):
         player.load_audio_async()
 
     # --- 共通再生フロー ---
-    title = sanitize_display_string(player.chart['info'].get('title', '___')) if player.chart else '___'
-    artist = sanitize_display_string(player.chart['info'].get('artist', '___')) if player.chart else '___'
+    title, artist = _get_sanitized_song_meta(player)
     print(f'Title : {title}')
     print(f'Artist: {artist}')
 
@@ -158,21 +171,11 @@ def main(stdscr, args):
     init_opts = load_options(args)
     load_error_msg = None
     if args.bmsfile:
-        sanitized_path = sanitize_file_path(args.bmsfile)
-        if sanitized_path:
-            try:
-                if is_binary_file(sanitized_path):
-                    raise ValueError(f"Binary file detected (contains NUL bytes): {sanitized_path}")
-                player.load_chart(
-                    str(sanitized_path),
-                    encoding=init_opts.bms_encoding,
-                    filter_duplicate_01=init_opts.filter_duplicate_01
-                )
-                player.load_audio_async()  # 音声リソースをバックグラウンドでロード開始
-            except Exception as e:
-                load_error_msg = f"Error loading chart: {e}"
-        else:
-            load_error_msg = f"Error: Invalid or non-existent file path ({args.bmsfile})"
+        try:
+            _load_sanitized_chart(player, args.bmsfile, init_opts)
+            player.load_audio_async()  # 音声リソースをバックグラウンドでロード開始
+        except Exception as e:
+            load_error_msg = f"Error loading chart: {e}"
 
     # Load initial settings via helper
     init_settings = load_initial_settings(player, args)
@@ -223,8 +226,7 @@ def main(stdscr, args):
         safe_addstr(stdscr, 0, 2, "Shinonome-Mini -- Minimal Console BMS Player", curses.A_BOLD)
 
         if player.chart:
-            title = sanitize_display_string(player.chart['info'].get('title', '___'))
-            artist = sanitize_display_string(player.chart['info'].get('artist', '___'))
+            title, artist = _get_sanitized_song_meta(player)
             chart_mode = player.chart.get('mode', '7K').upper()
             is_dp_mode = (chart_mode in ('10K', '14K'))
             has_scratch = (chart_mode in ('5K', '7K', '10K', '14K'))
@@ -267,7 +269,10 @@ def main(stdscr, args):
                 safe_addstr(stdscr, row, 2, f"  [keyup/down] HS (Hispeed) : {opts.hispeed:.1f}"); row += 1
                 if not is_dp_mode and has_scratch:
                     safe_addstr(stdscr, row, 2, f"  [L] SCRATCH SIDE : {opts.scratch_side.upper()}"); row += 1
-                safe_addstr(stdscr, row, 2, f"  [$] SOLID GAUGE  : {'ON' if opts.solid else 'OFF'}"); row += 2
+                safe_addstr(stdscr, row, 2, f"  [$] SOLID GAUGE  : {'ON' if opts.solid else 'OFF'}"); row += 1
+                if opts.playback_speed != 1.0:
+                    safe_addstr(stdscr, row, 2, f"  PLAYBACK SPEED   : {opts.playback_speed:.2f}x (settings.toml)"); row += 1
+                row += 1
 
                 toggle_keys = "A"
                 if has_scratch:

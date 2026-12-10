@@ -32,6 +32,7 @@ class Player:
         self.solid_gauge = False
         self.empty_poor = False
         self.current_scroll = 1.0
+        self.playback_speed = 1.0
         self.active_key_lanes = None
         
         # ゲージ・スコア・統計情報
@@ -149,10 +150,17 @@ class Player:
             return 0
         return self.audio.get_audio_time()
 
+    def get_judgement_offset_seconds(self) -> float:
+        """判定オフセット（楽曲内時間・秒）を返す"""
+        speed = getattr(self, 'playback_speed', 1.0)
+        return (getattr(self, 'judgement_offset_ms', 0) / 1000.0) * speed
+
     def get_judgement_windows(self) -> tuple[float, float, float, float]:
         """#RANK命令とEASYオプションに基づき、判定窓（秒）を取得する"""
         rank = self.chart['info'].get('rank', 3) if self.chart else 3
-        return _get_judgement_windows(rank, self.easy_mode)
+        perf, great, good, bad = _get_judgement_windows(rank, self.easy_mode)
+        speed = getattr(self, 'playback_speed', 1.0)
+        return perf * speed, great * speed, good * speed, bad * speed
 
     def get_gauge_increment(self):
         """#TOTAL命令に基づき、ノーツ1つあたりのゲージ増加量を動的計算する"""
@@ -204,7 +212,8 @@ class Player:
 
         # 判定窓およびオフセットの取得
         perf_w, great_w, good_w, bad_w = self.get_judgement_windows()
-        offset_seconds = getattr(self, 'judgement_offset_ms', 0) / 1000.0
+        speed = getattr(self, 'playback_speed', 1.0)
+        offset_seconds = self.get_judgement_offset_seconds()
 
         # 最も現在の判定タイミングに近いノーツを探す（判定オフセット反映済み時刻で比較）
         best_event = None
@@ -262,7 +271,7 @@ class Player:
             if getattr(self, 'empty_poor', False) and best_event:
                 if not (self.auto_scratch and is_scratch):
                     target_time = best_event['time'] + offset_seconds
-                    poor_w = bad_w + 0.05
+                    poor_w = bad_w + 0.05 * speed
                     if target_time > current_time and bad_w < adjusted_diff <= poor_w:
                         self.miss_count += 1
                         self.combo = 0
@@ -385,8 +394,9 @@ class Player:
             (ev['time'] for ev in events if ev.get('is_playable')),
             default=None
         )
-        # 2小節分に相当する秒数 (4拍 * 2小節 = 8拍分) を計算。最低でも2.0秒を確保
-        lead_in_seconds = max(2.0, (240.0 / max(1.0, initial_bpm)) * 2.0)
+        # 2小節分に相当する秒数 (4拍 * 2小節 = 8拍分) を計算。最低でも実時間2.0秒相当を確保
+        speed = getattr(self, 'playback_speed', 1.0)
+        lead_in_seconds = max(2.0, (240.0 / max(1.0, initial_bpm)) * 2.0) * speed
         if first_playable_time is not None and first_playable_time < lead_in_seconds:
             time_offset = lead_in_seconds - first_playable_time
             for ev in events:
@@ -438,9 +448,9 @@ class Player:
             current_time = self.get_current_time()
 
             # #2: 終了判定チェック
-            # 最後の意味のあるイベント時刻 + 2秒 を楽曲時間基準で経過しており、
+            # 最後の意味のあるイベント時刻 + 2秒(実時間基準) を経過しており、
             # かつ叩けるノーツが全て処理済み（HITまたはMISS）であるか
-            time_elapsed_after_end = (current_time >= last_event_time + 2.0)
+            time_elapsed_after_end = (current_time >= last_event_time + 2.0 * speed)
             playable_completed = (event_index >= len(events)) or all(
                 ev.get('state', 0) != 0 for ev in meaningful_events if ev.get('is_playable')
             )
@@ -520,7 +530,7 @@ class Player:
             # ManualPlay時の見逃しMISS判定
             if not auto_play:
                 perf_w, great_w, good_w, bad_w = self.get_judgement_windows()
-                offset_seconds = getattr(self, 'judgement_offset_ms', 0) / 1000.0
+                offset_seconds = self.get_judgement_offset_seconds()
                 # 先頭の処理済みイベント（または BGM overflow）をスキップしてインデックスを詰める
                 # is_bgm_overflow ノーツは state=0 のまま残り得るため、ここでもスキップする
                 while miss_check_index < len(events) and (
@@ -566,7 +576,7 @@ class Player:
 
             # スルーされた地雷ノーツの Expiry 処理 (all_processed がストールするのを防ぐ)
             perf_w, great_w, good_w, bad_w = self.get_judgement_windows()
-            offset_seconds = getattr(self, 'judgement_offset_ms', 0) / 1000.0
+            offset_seconds = self.get_judgement_offset_seconds()
             for event in events[miss_check_index:]:
                 target_seconds = event['time']
                 if (target_seconds + offset_seconds) - current_time > bad_w:
@@ -577,7 +587,7 @@ class Player:
 
             # 終了条件：ノーツ完了・最終イベントから2秒経過し、かつ再生中の音がすべて消えた
             # （万が一音声バッファに微小ノイズ等が残るケースに備え、最終イベント後 tail_duration 秒経過でも安全に終了）
-            if all_processed and (len(self.audio.active_sounds) == 0 or current_time > last_event_time + tail_duration):
+            if all_processed and (len(self.audio.active_sounds) == 0 or current_time > last_event_time + tail_duration * speed):
                 time.sleep(0.005)
                 self.is_playing = False
                 break

@@ -37,6 +37,12 @@ def sanitize_display_string(s: str) -> str:
     return _SUSPICIOUS_UNICODE_RE.sub('', s)
 
 
+def has_nfkc_traversal(path_str: str) -> bool:
+    """Return True if NFKC-normalizing *path_str* reveals a '..' traversal segment."""
+    nfkc_path = unicodedata.normalize('NFKC', path_str).replace('\\', '/')
+    return any(part == '..' for part in nfkc_path.split('/'))
+
+
 def sanitize_file_path(raw_path: str | Path | None, check_exists: bool = True) -> Path | None:
     """
     Sanitize a raw file path string or Path object.
@@ -58,10 +64,8 @@ def sanitize_file_path(raw_path: str | Path | None, check_exists: bool = True) -
         return None
 
     # NFKC traversal check
-    nfkc_path = unicodedata.normalize('NFKC', path_str).replace('\\', '/')
-    for part in nfkc_path.split('/'):
-        if part == '..':
-            return None
+    if has_nfkc_traversal(path_str):
+        return None
 
     try:
         p = Path(path_str).expanduser()

@@ -1,6 +1,27 @@
+import os
 from typing import Any
 from constants import PLAYABLE_CHANNELS
+from helpers.sanitizer import is_binary_file
 from parser.timing import BpmTimeline, stop_seconds
+
+MAX_CHART_FILE_SIZE = 20 * 1024 * 1024
+
+
+def validate_chart_file(file_path: str, max_size: int = MAX_CHART_FILE_SIZE, label: str = "chart") -> None:
+    """Validate that *file_path* exists, is not a symlink, is within *max_size*, and is not binary."""
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"{label} file not found: {file_path}")
+    if os.path.islink(file_path):
+        raise ValueError(f"Symlink {label} file rejected: {file_path}")
+
+    file_size = os.path.getsize(file_path)
+    if file_size > max_size:
+        raise ValueError(
+            f"{label} file too large ({file_size} bytes, limit is {max_size} bytes): {file_path}"
+        )
+
+    if is_binary_file(file_path):
+        raise ValueError(f"Binary file detected (contains NUL bytes): {file_path}")
 
 
 def get_event_priority(ev: dict[str, Any]) -> float:

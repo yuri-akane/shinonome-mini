@@ -2,6 +2,27 @@ import os
 
 from helpers.config import get_filename_variants, normalize_filename_chars
 
+def _is_safe_audio_path(base_path: str, base_real: str, target_path: str) -> bool:
+    """シンボリックリンクの拒否および base_real 配下であることの境界検証を行う。"""
+    try:
+        if os.path.islink(target_path):
+            return False
+        rel = os.path.relpath(target_path, base_path)
+        if rel == '..' or rel.startswith('..' + os.sep) or os.path.isabs(rel):
+            return False
+        cur = base_path
+        for part in PurePosixPath(rel.replace('\\', '/')).parts:
+            if part in ('', '.'):
+                continue
+            cur = os.path.join(cur, part)
+            if os.path.islink(cur):
+                return False
+        target_real = os.path.realpath(target_path)
+        return os.path.commonpath([base_real, target_real]) == base_real
+    except (ValueError, OSError):
+        return False
+
+
 def resolve_audio_path(base_path: str, relative_file_name: str) -> str | None:
     """
     指定されたベースパスと相対ファイル名から実際の音源ファイルパスを解決する。
@@ -9,11 +30,13 @@ def resolve_audio_path(base_path: str, relative_file_name: str) -> str | None:
     - 特殊文字（波ダッシュ、ダッシュ、マイナス記号等）の表記揺れバリエーション検索
     - 拡張子フォールバック順 (.wav -> .ogg -> .flac -> .mp3 -> 元の拡張子)
     - ディレクトリ内スキャンによる文字正規化・大文字小文字無視曖昧一致
+    - シンボリックリンク解決後のベースディレクトリ境界チェック
     """
     relative_file_name = sanitize_wav_path(relative_file_name)
     if not relative_file_name:
         return None
 
+    base_real = os.path.realpath(base_path)
     rel_path = relative_file_name.replace('\\', '/')
     full_target = os.path.join(base_path, rel_path)
 
@@ -34,11 +57,11 @@ def resolve_audio_path(base_path: str, relative_file_name: str) -> str | None:
         for st in stem_variants:
             for ep in ext_patterns:
                 cand_path = os.path.join(dir_name, st + ep)
-                if os.path.exists(cand_path):
+                if os.path.exists(cand_path) and _is_safe_audio_path(base_path, base_real, cand_path):
                     return cand_path
 
     # 2. ディレクトリ内スキャンによるフォールバック
-    if os.path.isdir(dir_name):
+    if os.path.isdir(dir_name) and _is_safe_audio_path(base_path, base_real, dir_name):
         try:
             files_in_dir = os.listdir(dir_name)
         except OSError:
@@ -51,12 +74,13 @@ def resolve_audio_path(base_path: str, relative_file_name: str) -> str | None:
             for real_fname in files_in_dir:
                 real_stem, real_ext = os.path.splitext(real_fname)
                 if normalize_filename_chars(real_stem).lower() == norm_target_stem and real_ext.lower() == target_ext:
-                    return os.path.join(dir_name, real_fname)
+                    cand_path = os.path.join(dir_name, real_fname)
+                    if _is_safe_audio_path(base_path, base_real, cand_path):
+                        return cand_path
 
     return None
 
 import re
-import unicodedata
 from pathlib import PurePosixPath
 
 # Regular expression to detect Windows invalid filename characters.
@@ -67,13 +91,7 @@ _ALLOWED_EXTENSIONS = {'.wav', '.ogg', '.mp3', '.flac'}
 
 _MAX_PATH_LENGTH = 250
 
-# Suspicious Unicode characters that should never appear in a file path:
-#   - ASCII control characters (U+0000–U+001F) and DEL (U+007F)
-#   - Zero‑width characters: ZWSP, ZWNJ, ZWJ, LRM, RLM (U+200B–U+200F)
-#   - Bidirectional control characters: LRE, RLE, PDF, LRO, RLO (U+202A–U+202E)
-#   - Bidirectional isolate characters: LRI, RLI, FSI, PDI (U+2066–U+2069)
-#   - BOM / Zero Width No‑Break Space (U+FEFF)
-from helpers.sanitizer import _SUSPICIOUS_UNICODE_RE, has_suspicious_chars
+from helpers.sanitizer import has_nfkc_traversal, has_suspicious_chars
 
 
 """
@@ -109,7 +127,7 @@ def sanitize_wav_path(raw_path: str) -> str | None:
     #     These include control characters, zero‑width spaces, bidirectional
     #     control/isolate characters, and BOM — none of which have a legitimate
     #     use in a file path and could be used to obscure malicious content.
-    if _SUSPICIOUS_UNICODE_RE.search(path):
+    if has_suspicious_chars(path):
         return None
 
     # 1b. NFKC traversal check.
@@ -119,11 +137,8 @@ def sanitize_wav_path(raw_path: str) -> str | None:
     #     FULLWIDTH SOLIDUS (U+FF0F) to disguise traversal sequences.
     #     The original `path` is NOT modified so that the actual filename on
     #     disk (which may use non‑ASCII characters) can still be found.
-    nfkc_path = unicodedata.normalize('NFKC', path)
-    nfkc_path_normalised_seps = nfkc_path.replace('\\', '/')
-    for nfkc_part in nfkc_path_normalised_seps.split('/'):
-        if nfkc_part == '..':
-            return None
+    if has_nfkc_traversal(path):
+        return None
 
     # 2. Reject absolute paths.
     #   - Unix absolute: starts with '/'

@@ -36,7 +36,9 @@ class MiniRenderer(BaseRenderer):
 
         self.safe_addstr(stdscr, 0, 2, "Shinonome-Mini -- Minimal Console BMS Player", curses.A_BOLD)
         self.safe_addstr(stdscr, 1, 2, f"Song: {player.chart['info'].get('title', '___')} / Artist: {player.chart['info'].get('artist', '___')}")
-        self.safe_addstr(stdscr, 2, 2, f"BPM: {current_bpm:.1f} | Time: {draw_time:.2f}s | HS: {opts.hispeed:.1f}")
+        playback_speed = getattr(opts, 'playback_speed', 1.0)
+        speed_suffix = f" | Speed: {playback_speed:.2f}x" if playback_speed != 1.0 else ""
+        self.safe_addstr(stdscr, 2, 2, f"BPM: {current_bpm:.1f} | Time: {draw_time:.2f}s | HS: {opts.hispeed:.1f}{speed_suffix}")
 
         if is_reverse_bpm:
             judge_y = self.start_y
@@ -56,7 +58,7 @@ class MiniRenderer(BaseRenderer):
 
         for idx, name in enumerate(key_names):
             lane_idx = idx
-            is_active = (current_time - player.key_pressed_time[lane_idx] < 0.12)
+            is_active = self.is_key_active(player, lane_idx, current_time)
             attr = curses.A_REVERSE if is_active else curses.A_NORMAL
             self.safe_addstr(stdscr, key_name_y, self.lane_posx(lane_idx), name, attr)
 
@@ -87,7 +89,7 @@ class MiniRenderer(BaseRenderer):
 
         self.safe_addstr(stdscr, self.stats_y + 5, self.stat_x, f"P: {player.perfect_count:3d} G: {player.great_count:3d} g: {player.good_count:3d} B: {player.bad_count:3d} M: {player.miss_count:3d}", curses.A_UNDERLINE)
 
-        if player.last_judgement and (current_time - player.judgement_time < 0.5):
+        if self.is_judgement_visible(player, current_time):
             j_str = f"  {player.last_judgement}  "
             attr = curses.A_BOLD
             if player.last_judgement == "PERFECT":

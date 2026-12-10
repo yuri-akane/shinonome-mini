@@ -17,10 +17,8 @@ import shlex
 import shutil
 import sys
 import subprocess
-import unicodedata
 import json
 from collections import defaultdict
-from helpers.sanitizer import is_binary_file
 
 # ---------------------------------------------------------------------------
 # Suspicious Unicode character detection
@@ -54,6 +52,16 @@ def has_suspicious_chars(s: str) -> bool:
 def sanitize_display_string(s: str) -> str:
     """Strip suspicious Unicode characters from *s* for safe curses display."""
     return _SUSPICIOUS_UNICODE_RE.sub('', s)
+
+
+def is_binary_file(file_path: str | Path, block_size: int = 8192) -> bool:
+    """Return True if the file contains NUL bytes (b'\\x00') in its leading bytes or entire file."""
+    try:
+        with open(file_path, 'rb') as f:
+            chunk = f.read(block_size)
+            return b'\x00' in chunk
+    except Exception:
+        return True
 
 # Supported song file extensions (case‑insensitive)
 SUPPORTED_EXTENSIONS = {".bms", ".bme", ".bml", ".pms", ".bmson"}

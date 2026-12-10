@@ -5,13 +5,21 @@ import re
 from typing import Any
 from constants import get_channel_to_lane_map, NORMAL_CHANNELS, LN_CHANNELS
 from helpers.total import estimated_total
-from helpers.sanitizer import is_binary_file, safe_float, safe_int
+from helpers.sanitizer import safe_float, safe_int
 from player.mine import is_mine_channel, decode_mine_damage, decode_mine_damage_numeric
 from parser.mode_detector import detect_mode_from_bms
-from parser.util import get_event_priority, filter_duplicate_01_events, build_timeline, calculate_event_times, resolve_ln_partners
+from parser.util import (
+    MAX_CHART_FILE_SIZE,
+    build_timeline,
+    calculate_event_times,
+    filter_duplicate_01_events,
+    get_event_priority,
+    resolve_ln_partners,
+    validate_chart_file,
+)
 
 # BMSファイルサイズの上限（デフォルト 20MB）
-_MAX_BMS_FILE_SIZE = 20 * 1024 * 1024
+_MAX_BMS_FILE_SIZE = MAX_CHART_FILE_SIZE
 
 class BmsParser:
     """Parse BMS files into a structured chart representation.
@@ -65,6 +73,8 @@ class BmsParser:
 
         # スタックの各要素: {'rand_val': int, 'if_state': str, 'in_if': bool}
         # トップレベル（index 0）は常に active
+        _MAX_RANDOM_DIRECTIVES = 1000
+        random_count = 0
         stack = [{'rand_val': None, 'if_state': 'active', 'in_if': False}]
         result = []
 
@@ -86,6 +96,11 @@ class BmsParser:
             # --- #RANDOM / #RONDAM ---
             m = self._re_random.match(stripped)
             if m:
+                random_count += 1
+                if random_count > _MAX_RANDOM_DIRECTIVES:
+                    raise ValueError(
+                        f"Too many #RANDOM directives (limit is {_MAX_RANDOM_DIRECTIVES})"
+                    )
                 # すでに前の #RANDOM ブロックの #IF〜#ENDIF の外側にいるなら
                 # 前の #RANDOM ブロックを終了(pop)させてから新しい #RANDOM を開始する
                 while len(stack) > 1 and not stack[-1]['in_if']:
@@ -291,17 +306,7 @@ class BmsParser:
         The method builds header info, wav table, measures multiplier, raw data,
         then computes beat timings and converts them to absolute seconds.
         """
-        if not os.path.exists(file_path):
-            raise FileNotFoundError(f"BMS file not found: {file_path}")
-
-        file_size = os.path.getsize(file_path)
-        if file_size > _MAX_BMS_FILE_SIZE:
-            raise ValueError(
-                f"BMS file too large ({file_size} bytes, limit is {_MAX_BMS_FILE_SIZE} bytes): {file_path}"
-            )
-
-        if is_binary_file(file_path):
-            raise ValueError(f"Binary file detected (contains NUL bytes): {file_path}")
+        validate_chart_file(file_path, max_size=_MAX_BMS_FILE_SIZE, label="BMS")
 
         info = {
             'title': '',

@@ -58,7 +58,7 @@ class MwRenderer(BaseRenderer):
                 break
 
             label = (key_names[idx] if (key_names and idx < len(key_names)) else f"[L{idx}]")
-            is_key_active = (idx < len(player.key_pressed_time)) and (current_time - player.key_pressed_time[idx] < 0.12)
+            is_key_active = self.is_key_active(player, idx, current_time)
             label_attr = curses.A_REVERSE if is_key_active else (curses.A_BOLD if is_active else curses.A_NORMAL)
             self.safe_addstr(stdscr, row_y, 1, f"{label:^5s}", label_attr)
 
@@ -335,7 +335,7 @@ class MwRenderer(BaseRenderer):
                     offset = 1 if (self.is_dp and self.half > 0 and idx >= self.half) else 0
                     row_y = start_y + 1 + idx + offset
                     if row_y < bottom_y and row_y < max_y - 1:
-                        is_key_active = (idx < len(player.key_pressed_time)) and (current_time - player.key_pressed_time[idx] < 0.12)
+                        is_key_active = self.is_key_active(player, idx, current_time)
                         j_attr = curses.A_REVERSE if is_key_active else (curses.A_BOLD | curses.A_STANDOUT)
                         self.safe_addstr(stdscr, row_y, judge_x, "|", j_attr)
 
@@ -354,7 +354,9 @@ class MwRenderer(BaseRenderer):
         # Header Info
         self.safe_addstr(stdscr, 0, 2, "Shinonome-Mini -- MixWaver Mode (2-Pane Alternating Scanning)", curses.A_BOLD)
         self.safe_addstr(stdscr, 1, 2, f"Song: {player.chart['info'].get('title', '___')} / Artist: {player.chart['info'].get('artist', '___')}")
-        self.safe_addstr(stdscr, 2, 2, f"BPM: {current_bpm:.1f} | Time: {draw_time:.2f}s | HS: {opts.hispeed:.1f}")
+        playback_speed = getattr(opts, 'playback_speed', 1.0)
+        speed_suffix = f" | {playback_speed:.2f}x" if playback_speed != 1.0 else ""
+        self.safe_addstr(stdscr, 2, 2, f"BPM: {current_bpm:.1f} | Time: {draw_time:.2f}s | HS: {opts.hispeed:.1f}{speed_suffix}")
 
         # Gauge & Score Header
         gauge_label, gauge_attr = self.get_gauge_display_info(player, opts)
@@ -511,7 +513,7 @@ class MwRenderer(BaseRenderer):
         # Footer Stats & Judgement Display
         footer_y = lower_start_y + 2 + self.lane_count + dp_extra
         if footer_y < max_y - 2:
-            if player.last_judgement and (current_time - player.judgement_time < 0.5):
+            if self.is_judgement_visible(player, current_time):
                 j_text = f"[{player.last_judgement}]"
                 self.safe_addstr(stdscr, footer_y, self.lane_x, j_text, curses.A_BOLD)
                 if player.combo >= 3:

@@ -48,7 +48,7 @@ class TinyRenderer(BaseRenderer):
         for i in range(self.lane_count):
             char_str = "=" if i < filled_cnt else "-"
             attr = base_gauge_attr
-            if i < len(player.key_pressed_time) and (current_time - player.key_pressed_time[i] < 0.12):
+            if self.is_key_active(player, i, current_time):
                 attr ^= curses.A_REVERSE
             self.safe_addstr(stdscr, judge_y, self.lane_posx(i), char_str, attr)
 

@@ -254,7 +254,8 @@ Shinonome-Mini -- Minimal Console BMS Player
 - SLOW/FAST表示、
 - "白/緑文字"
 - constant/max/min hispeed
-- FREQ,PITCH,SPEED等の再生自体の加速（1.5倍速再生）等
+- FREQ,PITCH,SPEED等再生自体の加減速
+   - 簡易にplayback_speedは対応しました。0.5倍速再生すると1オクターブ下がります。
 - フォルダ分け、ランダム選択、course play、段位
 
 ## 継続確認
@@ -311,3 +312,6 @@ Shinonome-Mini -- Minimal Console BMS Player
 - 1.89 security update (check filesize and detect text/binary)、音声展開メモリの上限設定
 - 1.90 security update (check audio duration, Nan/inf value)
 - 1.91 MixWaver Modeで#SCROLLに対応できていなかったのを修正
+- 1.92 remove dependency of bmsfd.py, revise README
+- 1.93 security update (check symlink, Nan/inf value), refactoring
+- 1.94 可変倍速再生（playback speed）の追加

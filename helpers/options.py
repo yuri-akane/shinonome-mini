@@ -124,6 +124,7 @@ class Options:
     stdout_result: bool = False
     empty_poor: bool = False
     hispeed: float = 1.0
+    playback_speed: float = 1.0
 
     def toggle_display_mode(self) -> None:
         modes = ["mini", "tiny", "mw", "none"]
@@ -443,6 +444,11 @@ def load_options(args: argparse.Namespace | None = None, settings_path: str = "s
         opts.nchannels = nchannels
     if isinstance(max_mem, (int, float)) and max_mem > 0:
         opts.max_memory_mb = int(max_mem)
+    raw_playback_speed = audio_cfg.get('playback_speed', opts.playback_speed)
+    if isinstance(raw_playback_speed, (int, float)) and 0.05 <= float(raw_playback_speed) <= 4.0:
+        opts.playback_speed = float(raw_playback_speed)
+    else:
+        opts.playback_speed = 1.0
 
     # BMS section
     bms_cfg = toml_data.get('bms', {})

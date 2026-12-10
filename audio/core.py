@@ -38,6 +38,7 @@ class AudioEngine:
         opts = load_options()
         self.sample_rate = opts.sample_rate
         self.nchannels   = opts.nchannels
+        self.playback_speed = getattr(opts, 'playback_speed', 1.0)
         self.max_memory_bytes = getattr(opts, 'max_memory_mb', 1024) * 1024 * 1024
         self.total_pcm_bytes = 0
         self._file_cache = {}  # {canonical_file_path: DecodedSoundFile}
@@ -155,6 +156,52 @@ class AudioEngine:
                 self.played_frames += required_frames
                 required_frames = yield output.tobytes()
 
+    def _resample_samples(self, samples: array.array, speed: float) -> array.array:
+        """指定された再生速度倍率に合わせてPCMサンプル配列を線形補間で事前リサンプリングする"""
+        nchannels = self.nchannels
+        total_frames = len(samples) // nchannels
+        if total_frames <= 0 or speed == 1.0:
+            return samples
+
+        out_frames = max(1, int(round(total_frames / speed)))
+        if _USE_NUMPY:
+            pcm_2d = np.frombuffer(memoryview(samples), dtype=np.int16).reshape(total_frames, nchannels)
+            idx_f = np.arange(out_frames, dtype=np.float64) * speed
+            if idx_f[-1] >= total_frames:
+                idx_f = idx_f[idx_f < total_frames]
+            if len(idx_f) == 0:
+                return array.array('h')
+            idx0 = idx_f.astype(np.int64)
+            frac = (idx_f - idx0)[:, None].astype(np.float32)
+            idx1 = np.minimum(idx0 + 1, total_frames - 1)
+            s0 = pcm_2d[idx0].astype(np.float32)
+            s1 = pcm_2d[idx1].astype(np.float32)
+            resampled = np.clip(np.rint(s0 + (s1 - s0) * frac), -32768, 32767).astype(np.int16)
+            out_arr = array.array('h')
+            out_arr.frombytes(resampled.tobytes())
+            return out_arr
+
+        out_arr = array.array('h')
+        for f in range(out_frames):
+            idx_f = f * speed
+            if idx_f >= total_frames:
+                break
+            idx0 = int(idx_f)
+            frac = idx_f - idx0
+            idx1 = idx0 + 1 if idx0 + 1 < total_frames else idx0
+            base0 = idx0 * nchannels
+            base1 = idx1 * nchannels
+            for c in range(nchannels):
+                v0 = samples[base0 + c]
+                v1 = samples[base1 + c]
+                val = int(round(v0 + (v1 - v0) * frac))
+                if val > 32767:
+                    val = 32767
+                elif val < -32768:
+                    val = -32768
+                out_arr.append(val)
+        return out_arr
+
     def load_sound(self, sound_id, file_path):
         """音源ファイルをデコードしてメモリにロードする"""
         if not os.path.exists(file_path):
@@ -195,6 +242,8 @@ class AudioEngine:
                 nchannels=self.nchannels,
                 sample_rate=self.sample_rate
             )
+            if self.playback_speed != 1.0:
+                sound.samples = self._resample_samples(sound.samples, self.playback_speed)
             # 16bit = 1サンプル2バイト
             sound_bytes = len(sound.samples) * 2
             if self.total_pcm_bytes + sound_bytes > self.max_memory_bytes:
@@ -287,10 +336,15 @@ class AudioEngine:
         with self.lock:
             self.played_frames = 0
 
-    def get_audio_time(self) -> float:
-        """再生済みオーディオフレーム数に基づく現在時刻（秒）を返す"""
+    def get_real_time(self) -> float:
+        """再生済みオーディオフレーム数に基づく実時間（秒）を返す"""
         with self.lock:
             return self.played_frames / self.sample_rate
+
+    def get_audio_time(self) -> float:
+        """再生済みオーディオフレーム数に基づく楽曲内時間（秒）を返す"""
+        with self.lock:
+            return (self.played_frames / self.sample_rate) * self.playback_speed
 
     def stop_all(self):
         """すべての音を停止"""
